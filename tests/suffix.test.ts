@@ -133,6 +133,26 @@ describe("suffix engine", () => {
       expect(terlik.containsProfanity("sıkıntı var")).toBe(false);
     });
 
+    it.each(["sıkıntı.", "Sıkıntı, yok", '"sıkıntı"', "(sıkıntı)", "SIKINTI YOK", "SIKI çalış"])(
+      "does not flag %s with punctuation or in capitals",
+      (text) => {
+        for (const mode of ["strict", "balanced", "loose"] as const) {
+          expect(new Terlik({ mode }).containsProfanity(text)).toBe(false);
+        }
+      },
+    );
+
+    it.each([
+      "Amcası geldi.", "Amaca uygun.", "Amacı ne?", "Amiri aradı.", "Çok şık!", "ŞIK BİR ELBİSE",
+      "sıklıkla olur", "Sıkça sorulan sorular", "Canım sıkıldı.", "Sinyal kayboluyor.", "memeli hayvanlar",
+    ])("does not flag the everyday text '%s'", (text) => {
+      expect(terlik.containsProfanity(text)).toBe(false);
+    });
+
+    it.each(["sik.", "SİKTİR!", "SIKTIR", "sıktır git", "şıktır git", "SIKERLER", "sıkı$", "SIKI$", "\"amcık\""])("still flags %s", (text) => {
+      expect(terlik.containsProfanity(text)).toBe(true);
+    });
+
     it("does not flag 'sıkıştı'", () => {
       expect(terlik.containsProfanity("sıkıştı araba")).toBe(false);
     });
