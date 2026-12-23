@@ -4,6 +4,14 @@ import { Dictionary } from "./dictionary/index.js";
 import { compilePatterns, REGEX_TIMEOUT_MS } from "./patterns.js";
 import { getFuzzyMatcher } from "./fuzzy.js";
 
+/** An original word and the range it occupies in the transformed text. */
+interface TokenSpan {
+  word: string;
+  index: number;
+  from: number;
+  to: number;
+}
+
 export class Detector {
   /** Static cache: shares compiled patterns across instances with identical dictionaries. */
   private static patternCache = new Map<string, CompiledPattern[]>();
@@ -184,26 +192,45 @@ export class Detector {
     // First pass: locale-lowered text ensures İ→i (Turkish) and similar
     // locale-specific mappings happen before regex matching, avoiding
     // platform-specific V8/ICU case-folding differences.
-    const lowerText = text.toLocaleLowerCase(this.locale);
-    this.runPatterns(lowerText, text, whitelist, results, lowerText !== text, options);
+    const lower = (s: string) => s.toLocaleLowerCase(this.locale);
+    const lowerText = lower(text);
+    this.runPatterns(
+      lowerText,
+      whitelist,
+      results,
+      lowerText !== text ? () => this.buildTokenSpans(text, lower, false) : null,
+      options,
+    );
 
     // Second pass on normalized text only if normalization changed something
     // beyond simple lowercasing (leet, numExpand, punctuation removal, etc.)
     const normalizedText = activeNormFn(text);
     if (normalizedText !== lowerText && normalizedText.length > 0) {
-      this.runPatterns(normalizedText, text, whitelist, results, true, options);
+      this.runPatterns(
+        normalizedText,
+        whitelist,
+        results,
+        () => this.buildTokenSpans(text, activeNormFn, true),
+        options,
+      );
     }
 
     // Third pass: decompound CamelCase boundaries (FuckYou → Fuck You,
     // SHITlord → SHIT lord). Skipped when disableCompound is set.
     if (!options?.disableCompound) {
-      const decompound = text
-        .replace(/([a-z])([A-Z])/g, "$1 $2")
-        .replace(/([A-Z]{2,})([a-z])/g, "$1 $2");
+      const split = (s: string) =>
+        s.replace(/([a-z])([A-Z])/g, "$1 $2").replace(/([A-Z]{2,})([a-z])/g, "$1 $2");
+      const decompound = split(text);
       if (decompound !== text) {
         const decompoundNorm = activeNormFn(decompound);
         if (decompoundNorm !== normalizedText && decompoundNorm !== lowerText) {
-          this.runPatterns(decompoundNorm, text, whitelist, results, true, options);
+          this.runPatterns(
+            decompoundNorm,
+            whitelist,
+            results,
+            () => this.buildTokenSpans(text, (s) => activeNormFn(split(s)), true),
+            options,
+          );
         }
       }
     }
@@ -211,12 +238,13 @@ export class Detector {
 
   private runPatterns(
     searchText: string,
-    originalText: string,
     whitelist: Set<string>,
     results: MatchResult[],
-    isNormalized: boolean,
+    buildSpans: (() => TokenSpan[]) | null,
     options?: DetectOptions,
   ): void {
+    // Built on the first match only: most texts have none
+    let spans: TokenSpan[] | null = null;
     const existingIndices = new Set(results.map((r) => r.index));
     const patterns = this.ensureCompiled();
     const minSev = options?.minSeverity;
@@ -245,11 +273,18 @@ export class Detector {
         const normalizedSurrounding = this.normalizeFn(surrounding);
         if (whitelist.has(normalizedSurrounding)) continue;
 
-        if (isNormalized) {
-          // Map normalized match position back to original text word
-          const mapped = this.mapNormalizedToOriginal(originalText, matchIndex, matchedText);
-          // Check original word against whitelist (handles ı→i folding cases)
-          if (mapped && whitelist.has(this.bareWord(mapped.word))) continue;
+        if (buildSpans) {
+          // Map the match position in searchText back to the original word
+          spans ??= buildSpans();
+          const mapped = this.findToken(spans, matchIndex);
+          // Check original word against whitelist (handles ı→i folding cases).
+          // The plain lowercase form covers capitals typed without İ (PISLIKÇI).
+          if (
+            mapped &&
+            (whitelist.has(this.bareWord(mapped.word)) || whitelist.has(mapped.word.toLowerCase()))
+          ) {
+            continue;
+          }
           // Reject matches where the original word ends with only digits
           // (e.g. "siktir123" — leet normalization turns "123" into "iie"
           // which suffix matching then catches as grammatical endings)
@@ -289,36 +324,47 @@ export class Detector {
     }
   }
 
-  private mapNormalizedToOriginal(
+  /**
+   * Locates every original word inside the transformed text that patterns run on.
+   * `transform` must be the function that produced that text. With `collapsed`,
+   * the transform trims the text and joins words with one space, and words that
+   * transform to nothing (e.g. only zero-width characters) leave no gap.
+   */
+  private buildTokenSpans(
     originalText: string,
-    normIndex: number,
-    _normMatch: string,
-  ): { word: string; index: number } | null {
-    // Build a char-by-char mapping from normalized to original text
-    // by normalizing word-by-word
-    const origWords = originalText.split(/(\s+)/);
-    let normOffset = 0;
-    let origOffset = 0;
+    transform: (word: string) => string,
+    collapsed: boolean,
+  ): TokenSpan[] {
+    const spans: TokenSpan[] = [];
+    let offset = 0;
+    let prevEnd = 0;
 
-    for (const segment of origWords) {
-      if (/^\s+$/.test(segment)) {
-        normOffset += 1; // normalized collapses whitespace to single space
-        origOffset += segment.length;
-        continue;
+    for (const { word, start } of this.tokenizeWithOffsets(originalText)) {
+      const length = transform(word).length;
+      if (collapsed) {
+        if (length === 0) continue;
+        if (spans.length > 0) offset += 1;
+      } else {
+        offset += start - prevEnd;
+        prevEnd = start + word.length;
       }
-
-      const normWord = this.normalizeFn(segment);
-      const normEnd = normOffset + normWord.length;
-
-      // Check if the normalized match overlaps with this word's normalized range
-      if (normIndex >= normOffset && normIndex < normEnd) {
-        return { word: segment, index: origOffset };
-      }
-
-      normOffset = normEnd;
-      origOffset += segment.length;
+      spans.push({ word, index: start, from: offset, to: offset + length });
+      offset += length;
     }
 
+    return spans;
+  }
+
+  private findToken(spans: TokenSpan[], position: number): TokenSpan | null {
+    let low = 0;
+    let high = spans.length - 1;
+    while (low <= high) {
+      const mid = (low + high) >> 1;
+      const span = spans[mid];
+      if (position < span.from) high = mid - 1;
+      else if (position >= span.to) low = mid + 1;
+      else return span;
+    }
     return null;
   }
 
