@@ -2,6 +2,19 @@
 
 All notable changes to terlik.js are documented here.
 
+## v2.6.1 (2026-12-23) — Fewer Turkish False Positives & Match Position Fix
+
+### Fixes
+- **Everyday Turkish words no longer flagged** ([#3](https://github.com/badursun/terlik.js/pull/3), thanks [@huseyinacikgoz](https://github.com/huseyinacikgoz)) — The whitelist check compared the whole token, so `sıkıntı.`, `"sıkıntı"` and `SIKINTI` were reported as profanity. It now ignores the punctuation around a word and lowercases with the locale. This applies to all languages and modes.
+- **Whitelist expansion (TR)** — Common inflections of `amca`, `amaç`, `amir`, `şık`, `sıklık`, `sıkıl-`, `sıkıntı`, `kaybol-` and `memeli`. `sıkerler` was removed: it is not a Turkish word, and `SIKERLER` would have passed because of it.
+- **Match positions in `balanced` and `loose` mode** — Leading whitespace, punctuation or zero-width characters before a match could shift its position. `clean()` then masked a neighbouring word, or the match was dropped (`"  tamam $1kt1r git"` was reported as clean). Matches now map back to the right word in all four languages. Long texts with several matches are also processed faster.
+
+### Known trade-offs
+- Some ambiguous Turkish words now count as innocent: `memeli`, `şıktı`, and `SIKI`, `SIKICI`, `SIKILIR` typed in capitals without `İ`.
+
+### Tests
+- **1431 tests** passing, 86 of them new.
+
 ## v2.6.0 (2026-10-02) — TR + EN Dictionary Expansion, Whitespace Index Fix & Per-Language Bundles
 
 **Massive TR dictionary expansion (39 → 147 entries), EN dictionary expansion (56 → 138 entries), EN suffix engine strengthened (9 → 28 suffixes), SPDG-driven benchmark enrichment (290 → 1280 samples), and a fix for wrong match positions with irregular whitespace.**
