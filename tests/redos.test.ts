@@ -96,6 +96,13 @@ describe("ReDoS hardening", () => {
       expect(Date.now() - start).toBeLessThan(MAX_DETECT_MS);
     });
 
+    it("long punctuation run inside a word, in the whitelist check", () => {
+      const strict = new Terlik({ mode: "strict" });
+      const start = Date.now();
+      strict.containsProfanity("a" + "!".repeat(9990) + "a");
+      expect(Date.now() - start).toBeLessThan(1000);
+    });
+
     it("alternating letter and separator flood", () => {
       // a.a.a.a.a... — each position could start a charClass match
       const input = Array.from({ length: 100 }, () => "a").join(".");

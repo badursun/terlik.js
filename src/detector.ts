@@ -150,7 +150,7 @@ export class Detector {
         continue;
       }
 
-      if (whitelist.has(normWord)) {
+      if (whitelist.has(normWord) || whitelist.has(this.bareWord(token.word))) {
         continue;
       }
 
@@ -249,7 +249,7 @@ export class Detector {
           // Map normalized match position back to original text word
           const mapped = this.mapNormalizedToOriginal(originalText, matchIndex, matchedText);
           // Check original word against whitelist (handles ı→i folding cases)
-          if (mapped && whitelist.has(mapped.word.toLowerCase())) continue;
+          if (mapped && whitelist.has(this.bareWord(mapped.word))) continue;
           // Reject matches where the original word ends with only digits
           // (e.g. "siktir123" — leet normalization turns "123" into "iie"
           // which suffix matching then catches as grammatical endings)
@@ -339,7 +339,7 @@ export class Detector {
 
       const word = this.normalizeFn(token.word);
 
-      if (word.length < 3 || whitelist.has(word)) {
+      if (word.length < 3 || whitelist.has(word) || whitelist.has(this.bareWord(token.word))) {
         continue;
       }
 
@@ -367,6 +367,14 @@ export class Detector {
         }
       }
     }
+  }
+
+  /**
+   * Lowercases with locale rules (I→ı in Turkish) and drops the punctuation around the word.
+   * Digits, $ and @ stay: they can stand for letters.
+   */
+  private bareWord(word: string): string {
+    return word.toLocaleLowerCase(this.locale).match(/[\p{L}\p{N}$@](?:.*[\p{L}\p{N}$@])?/su)?.[0] ?? "";
   }
 
   private getSurroundingWord(text: string, index: number, length: number): string {
